@@ -10,8 +10,8 @@ Why a catalog/metadata path (not events):
   Materialized views are durable named resources with structured children
   (columns) and multi-KB DDL. events-intake rejects nested arrays of
   objects and caps per-field size, so view payloads get silently dropped
-  past `eventsapi.write_attempt`. OrgStore + REDAPL via metadata-processor
-  are the right home for catalog data.
+  past `eventsapi.write_attempt`. OrgStore (via dbm-metadata-processor)
+  is the right home for catalog data.
 
 Dedup note (SDBM-***):
   When single_endpoint_mode=true on a ClickHouse Cloud replica set, the
@@ -44,7 +44,7 @@ from datadog_checks.base.utils.serialization import json
 from datadog_checks.base.utils.tracking import tracked_method
 
 # create_query DDL is bounded before emit. Real-world DDL is 1-3KB;
-# the cap protects REDAPL/OrgStore from pathological view definitions.
+# the cap protects OrgStore from pathological view definitions.
 _CREATE_QUERY_MAX_BYTES = 16 * 1024
 _CREATE_QUERY_TRUNC_SUFFIX = '…[truncated]'
 
@@ -118,8 +118,7 @@ class ClickhouseMetadata(DBMAsyncJob):
     """
     Collects the full ClickHouse catalog (tables, views, columns) into one
     `kind=clickhouse_databases` payload per cycle. Payloads are consumed by
-    dbm-metadata-processor which writes three resource types to REDAPL and
-    OrgStore.
+    dbm-metadata-processor which writes three resource types to OrgStore.
     """
 
     def __init__(self, check: ClickhouseCheck, config: CollectSchemas):
