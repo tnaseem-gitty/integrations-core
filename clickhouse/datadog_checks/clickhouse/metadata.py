@@ -97,13 +97,16 @@ ORDER BY database, table, position
 
 # system.view_refreshes exists in ClickHouse 24.3+. We handle UnknownTable by
 # downgrading to a warning once, then skipping the column set for the cycle.
+# Column set intentionally kept to fields that are stable across ClickHouse
+# 24.3 → 25.x: `last_refresh_result` was removed in the 25.x refactor, so the
+# "last outcome" information is derived downstream from `status` + `exception`
+# instead of a dedicated column.
 _VIEW_REFRESHES_QUERY = """\
 SELECT
     database,
     view,
     status,
     toInt64(toUnixTimestamp(last_success_time)) AS last_refresh_time,
-    last_refresh_result,
     toInt64(toUnixTimestamp(next_refresh_time)) AS next_refresh_time,
     exception
 FROM {view_refreshes_table}
@@ -362,12 +365,11 @@ class ClickhouseMetadata(DBMAsyncJob):
             view['target_table'] = target_table
 
         if refresh_row is not None:
-            # (database, view, status, last_refresh_time, last_refresh_result, next_refresh_time, exception)
-            _, _, status, last_time, last_result, next_time, exception = refresh_row
+            # (database, view, status, last_refresh_time, next_refresh_time, exception)
+            _, _, status, last_time, next_time, exception = refresh_row
             view['is_refreshable'] = True
             view['refresh_status'] = status or ''
             view['last_refresh_time'] = int(last_time or 0)
-            view['last_refresh_result'] = last_result or ''
             view['next_refresh_time'] = int(next_time or 0)
             if exception:
                 view['refresh_exception'] = exception
