@@ -378,8 +378,18 @@ class ClickhouseMetadata(DBMAsyncJob):
 
     def _columns_by_parent(self, columns_rows) -> dict[tuple[str, str], list[dict[str, Any]]]:
         out: dict[tuple[str, str], list[dict[str, Any]]] = defaultdict(list)
+        # In single_endpoint_mode the underlying clusterAllReplicas(system.columns)
+        # returns one row per replica. Identical rows across replicas collapse to
+        # one entry; if a column's definition legitimately differs across replicas
+        # (schema drift mid-rollout) every distinct variant is kept, so the
+        # emitted payload is the union of what each replica reports.
+        seen: set[tuple] = set()
         for row in columns_rows:
             database, table, name, type_, default, comment, position = row
+            key = (database, table, name, type_, default, comment, position)
+            if key in seen:
+                continue
+            seen.add(key)
             if len(out[(database, table)]) >= self._max_columns:
                 continue
             out[(database, table)].append(
