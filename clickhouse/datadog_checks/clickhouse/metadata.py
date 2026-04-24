@@ -235,8 +235,8 @@ class ClickhouseMetadata(DBMAsyncJob):
                 continue
             seen.add((database, name))
             entity_tags = base_tags + [f'db:{database}', f'table:{name}']
-            self._check.gauge('clickhouse.table.rows', int(total_rows or 0), tags=entity_tags)
-            self._check.gauge('clickhouse.table.bytes', int(total_bytes or 0), tags=entity_tags)
+            self._check.gauge('table.rows', int(total_rows or 0), tags=entity_tags)
+            self._check.gauge('table.bytes', int(total_bytes or 0), tags=entity_tags)
 
         for row in refresh_rows:
             # (database, view, status, last_refresh_time, next_refresh_time,
@@ -247,13 +247,13 @@ class ClickhouseMetadata(DBMAsyncJob):
             view_tags = base_tags + [f'db:{database}', f'view:{view_name}']
             # Single gauge value=1 with a status tag — standard Datadog enum pattern.
             self._check.gauge(
-                'clickhouse.view.refresh.status', 1,
+                'view.refresh.status', 1,
                 tags=view_tags + [f'status:{status or "Unknown"}'],
             )
-            self._check.gauge('clickhouse.view.refresh.last_time', int(last_time or 0), tags=view_tags)
-            self._check.gauge('clickhouse.view.refresh.next_time', int(next_time or 0), tags=view_tags)
-            self._check.gauge('clickhouse.view.refresh.rows', int(written_rows or 0), tags=view_tags)
-            self._check.gauge('clickhouse.view.refresh.bytes', int(written_bytes or 0), tags=view_tags)
+            self._check.gauge('view.refresh.last_time', int(last_time or 0), tags=view_tags)
+            self._check.gauge('view.refresh.next_time', int(next_time or 0), tags=view_tags)
+            self._check.gauge('view.refresh.rows', int(written_rows or 0), tags=view_tags)
+            self._check.gauge('view.refresh.bytes', int(written_bytes or 0), tags=view_tags)
 
     def _collect_view_refreshes(self) -> list:
         """
