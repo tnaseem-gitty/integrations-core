@@ -142,8 +142,11 @@ class ClickhouseMetadata(DBMAsyncJob):
         self._check = check
         self._config = config
         self._collection_interval = collection_interval
-        self._max_tables: int = config.max_tables
-        self._max_columns: int = config.max_columns
+        # Nested config fields default to None on partial blocks (Pydantic
+        # defaults only fill the top-level block), and `LIMIT None` formats
+        # into the SQL literally and is rejected by ClickHouse.
+        self._max_tables: int = config.max_tables if config.max_tables is not None else 5000
+        self._max_columns: int = config.max_columns if config.max_columns is not None else 1000
 
         self._db_client = None
 
