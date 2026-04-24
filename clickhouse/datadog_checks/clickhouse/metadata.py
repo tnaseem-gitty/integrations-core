@@ -108,7 +108,9 @@ SELECT
     status,
     toInt64(toUnixTimestamp(last_success_time)) AS last_refresh_time,
     toInt64(toUnixTimestamp(next_refresh_time)) AS next_refresh_time,
-    exception
+    exception,
+    toInt64(written_rows) AS written_rows,
+    toInt64(written_bytes) AS written_bytes
 FROM {view_refreshes_table}
 """
 
@@ -199,6 +201,8 @@ class ClickhouseMetadata(DBMAsyncJob):
 
         refresh_rows = self._collect_view_refreshes()
 
+        self._emit_metrics(tables_rows, refresh_rows)
+
         payload = self._build_payload(tables_rows, columns_rows, refresh_rows)
         if payload is None:
             return
@@ -209,6 +213,44 @@ class ClickhouseMetadata(DBMAsyncJob):
             len(payload['metadata']['databases']),
             time.time() - start,
         )
+
+    def _emit_metrics(self, tables_rows: list, refresh_rows: list) -> None:
+        """
+        Emit per-table/view size and per-view refresh gauges.
+
+        These are the metrics counterpart of the fields removed from the
+        OrgStore catalog payload: total_rows/bytes move to clickhouse.table.*
+        and refresh runtime fields move to clickhouse.view.refresh.*.
+        """
+        base_tags = list(self._check.tags)
+        seen: set[tuple[str, str]] = set()
+
+        for row in tables_rows:
+            database, name = row[0], row[1]
+            total_rows, total_bytes = row[4], row[5]
+            if (database, name) in seen:
+                continue
+            seen.add((database, name))
+            entity_tags = base_tags + [f'db:{database}', f'table:{name}']
+            self._check.gauge('clickhouse.table.rows', int(total_rows or 0), tags=entity_tags)
+            self._check.gauge('clickhouse.table.bytes', int(total_bytes or 0), tags=entity_tags)
+
+        for row in refresh_rows:
+            # (database, view, status, last_refresh_time, next_refresh_time,
+            #  exception, written_rows, written_bytes)
+            database, view_name = row[0], row[1]
+            status, last_time, next_time = row[2], row[3], row[4]
+            written_rows, written_bytes = row[6], row[7]
+            view_tags = base_tags + [f'db:{database}', f'view:{view_name}']
+            # Single gauge value=1 with a status tag — standard Datadog enum pattern.
+            self._check.gauge(
+                'clickhouse.view.refresh.status', 1,
+                tags=view_tags + [f'status:{status or "Unknown"}'],
+            )
+            self._check.gauge('clickhouse.view.refresh.last_time', int(last_time or 0), tags=view_tags)
+            self._check.gauge('clickhouse.view.refresh.next_time', int(next_time or 0), tags=view_tags)
+            self._check.gauge('clickhouse.view.refresh.rows', int(written_rows or 0), tags=view_tags)
+            self._check.gauge('clickhouse.view.refresh.bytes', int(written_bytes or 0), tags=view_tags)
 
     def _collect_view_refreshes(self) -> list:
         """
@@ -283,8 +325,6 @@ class ClickhouseMetadata(DBMAsyncJob):
                     name=name,
                     engine=engine,
                     uuid_str=uuid_str,
-                    total_rows=total_rows,
-                    total_bytes=total_bytes,
                     create_query=truncated_ddl,
                     as_select=as_select,
                     columns=cols,
@@ -298,8 +338,6 @@ class ClickhouseMetadata(DBMAsyncJob):
                         'name': name,
                         'engine': engine,
                         'uuid': uuid_str,
-                        'total_rows': int(total_rows or 0),
-                        'total_bytes': int(total_bytes or 0),
                         'sorting_key': sorting_key or '',
                         'partition_key': partition_key or '',
                         'primary_key': primary_key or '',
@@ -335,8 +373,6 @@ class ClickhouseMetadata(DBMAsyncJob):
         name,
         engine,
         uuid_str,
-        total_rows,
-        total_bytes,
         create_query,
         as_select,
         columns,
@@ -350,31 +386,21 @@ class ClickhouseMetadata(DBMAsyncJob):
             'name': name,
             'engine': engine,
             'uuid': uuid_str,
-            'total_rows': int(total_rows or 0),
-            'total_bytes': int(total_bytes or 0),
             'create_query': create_query,
             'columns': columns,
             'metadata_modified_at': int(metadata_modified_at or 0),
             'source_databases': source_dbs,
             'source_tables': source_tables,
+            # is_refreshable is DDL-shaped (stable): keep in catalog.
+            # Volatile refresh runtime fields (status, last/next time, rows/bytes)
+            # are emitted as clickhouse.view.refresh.* gauges instead.
+            'is_refreshable': refresh_row is not None,
         }
 
         if target_db is not None:
             view['target_database'] = target_db
         if target_table is not None:
             view['target_table'] = target_table
-
-        if refresh_row is not None:
-            # (database, view, status, last_refresh_time, next_refresh_time, exception)
-            _, _, status, last_time, next_time, exception = refresh_row
-            view['is_refreshable'] = True
-            view['refresh_status'] = status or ''
-            view['last_refresh_time'] = int(last_time or 0)
-            view['next_refresh_time'] = int(next_time or 0)
-            if exception:
-                view['refresh_exception'] = exception
-        else:
-            view['is_refreshable'] = False
 
         return view
 
