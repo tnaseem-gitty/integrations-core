@@ -247,7 +247,8 @@ class ClickhouseMetadata(DBMAsyncJob):
             view_tags = base_tags + [f'db:{database}', f'view:{view_name}']
             # Single gauge value=1 with a status tag — standard Datadog enum pattern.
             self._check.gauge(
-                'view.refresh.status', 1,
+                'view.refresh.status',
+                1,
                 tags=view_tags + [f'status:{status or "Unknown"}'],
             )
             self._check.gauge('view.refresh.last_time', int(last_time or 0), tags=view_tags)
